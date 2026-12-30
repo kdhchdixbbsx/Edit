@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cut15: character edit maker</title>
+<style>
+:root{color-scheme:dark;--bg:#15121f;--card:#221d33;--ink:#f3efff;--hot:#ffcf3f}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:420px;margin:auto;padding:24px 16px}
+h1{font:44px Impact,"Arial Narrow",sans-serif;margin:0 0 16px}
+label{display:block;margin:12px 0 4px}
+input,select,button,.dl{box-sizing:border-box;width:100%;padding:12px;border-radius:6px;border:1px solid #5a507a;background:var(--card);color:var(--ink);font:inherit}
+button,.dl{display:block;margin-top:16px;background:var(--hot);color:#15121f;font-weight:700;text-align:center;text-decoration:none}
+button:disabled{opacity:.5}
+canvas{width:100%;margin-top:16px;background:#000;display:block}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Cut15</h1>
+<label for="pic">Character picture</label><input id="pic" type="file" accept="image/*">
+<label for="movie">Movie name</label><input id="movie" maxlength="40">
+<label for="who">Character name</label><input id="who" maxlength="30">
+<label for="vibe">Style</label>
+<select id="vibe"><option value="hype">Hype</option><option value="dark">Dark</option><option value="love">Romantic</option><option value="retro">Retro</option></select>
+<label for="song">Music (optional, a file you have the right to use)</label><input id="song" type="file" accept="audio/*">
+<button id="go">Make my 15-second edit</button>
+<p id="msg" role="status"></p>
+<canvas id="c" width="1080" height="1920"></canvas>
+<a id="dl" class="dl" hidden>Download video</a>
+</main>
+<script>
+const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d'),W=1080,H=1920;
+const V={
+ hype:{f:'saturate(1.6) contrast(1.25)',col:'#ffcf3f',bpm:140,shake:30},
+ dark:{f:'grayscale(.7) contrast(1.4) brightness(.8)',col:'#ff3b3b',bpm:90,shake:14},
+ love:{f:'sepia(.3) saturate(1.4) brightness(1.05)',col:'#ff9ecb',bpm:80,shake:4},
+ retro:{f:'sepia(.6) hue-rotate(-20deg) saturate(1.8)',col:'#5ff0e0',bpm:110,shake:12}};
+// zoom, focus x, focus y for each shot
+const SHOTS=[[1,.5,.5],[1.8,.5,.3],[1.35,.35,.45],[2.3,.55,.28],[1.15,.65,.5],[1.7,.5,.65]];
+
+function text(s,y,size,color){
+ x.font=`${size}px Impact,"Arial Narrow",sans-serif`;
+ const w=x.measureText(s).width;
+ if(w>960)x.font=`${size*960/w}px Impact,"Arial Narrow",sans-serif`;
+ x.textAlign='center';x.lineWidth=12;x.strokeStyle='#000';
+ x.strokeText(s,W/2,y);x.fillStyle=color;x.fillText(s,W/2,y);
+}
+
+function draw(t,img,v,movie,who){
+ const beat=60/v.bpm,len=beat*2,n=Math.floor(t/len),p=(t%len)/len,hit=Math.exp(-(t%beat)*9);
+ const finale=t>12;
+ const [z,fx,fy]=finale?[1,.5,.5]:SHOTS[n%SHOTS.length];
+ const zoom=z*(1+p*.1+hit*.06);
+ x.fillStyle='#000';x.fillRect(0,0,W,H);
+ const s=Math.max(W/img.width,H/img.height)*zoom,w=img.width*s,h=img.height*s;
+ const dx=Math.min(0,Math.max(W-w,W/2-w*fx))+(Math.random()-.5)*v.shake*hit*2;
+ const dy=Math.min(0,Math.max(H-h,H/2-h*fy))+(Math.random()-.5)*v.shake*hit*2;
+ x.filter=v.f;x.drawImage(img,dx,dy,w,h);
+ if(hit>.5){x.globalAlpha=.25;x.globalCompositeOperation='screen';x.drawImage(img,dx+24,dy,w,h);x.globalCompositeOperation='source-over';}
+ x.filter='none';x.globalAlpha=1;
+ const g=x.createRadialGradient(W/2,H/2,500,W/2,H/2,1200);
+ g.addColorStop(0,'#0000');g.addColorStop(1,'#000d');x.fillStyle=g;x.fillRect(0,0,W,H);
+ if(t%len<.12&&n){x.fillStyle=`rgba(255,255,255,${1-(t%len)/.12})`;x.fillRect(0,0,W,H);}
+ x.fillStyle='#000';x.fillRect(0,0,W,130);x.fillRect(0,H-130,W,130);
+ if(t<2.5)text(movie,H*.5,170+hit*20,'#fff');
+ else if(finale){text(who,H*.76,210+hit*15,v.col);text(movie,H*.83,80,'#fff');}
+ else if(n%2)text(who,H*.78,150+hit*30,v.col);
+ const fade=Math.max(1-t/.5,(t-14.4)/.6);
+ if(fade>0){x.fillStyle=`rgba(0,0,0,${Math.min(1,fade)})`;x.fillRect(0,0,W,H);}
+}
+
+$('go').onclick=async()=>{
+ const file=$('pic').files[0],movie=$('movie').value.trim().toUpperCase(),who=$('who').value.trim().toUpperCase();
+ const say=m=>$('msg').textContent=m;
+ if(!file||!movie||!who)return say('Add a picture, movie name and character name.');
+ if(!window.MediaRecorder||!c.captureStream)return say('This browser cannot record video. Try current Chrome or Safari.');
+ $('go').disabled=true;$('dl').hidden=true;
+ let audio;
+ try{
+  const img=new Image();img.src=URL.createObjectURL(file);await img.decode();
+  const stream=c.captureStream(30),song=$('song').files[0];
+  if(song){
+   audio=new AudioContext();await audio.resume();
+   const src=audio.createBufferSource(),out=audio.createMediaStreamDestination();
+   src.buffer=await audio.decodeAudioData(await song.arrayBuffer());
+   src.connect(out);src.connect(audio.destination);src.start();
+   stream.addTrack(out.stream.getAudioTracks()[0]);
+  }
+  const type=['video/mp4','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
+  const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:10e6}),parts=[];
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{
+   const a=$('dl');a.href=URL.createObjectURL(new Blob(parts,{type}));
+   a.download='edit.'+(type.includes('mp4')?'mp4':'webm');a.hidden=false;
+   say('Done. Download your video below.');$('go').disabled=false;audio&&audio.close();
+  };
+  say('Recording for 15 seconds. Keep this tab open.');
+  const v=V[$('vibe').value],start=performance.now();
+  c.scrollIntoView();rec.start();
+  (function loop(){
+   const t=(performance.now()-start)/1000;
+   draw(Math.min(t,15),img,v,movie,who);
+   t<15?requestAnimationFrame(loop):rec.stop();
+  })();
+ }catch(e){say('Could not read that file. Try a JPG or PNG picture and an MP3 song.');$('go').disabled=false;audio&&audio.close();}
+};
+</script>
+</body>
+</html>
